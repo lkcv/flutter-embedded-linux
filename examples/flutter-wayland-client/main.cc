@@ -55,12 +55,13 @@ int main(int argc, char** argv) {
 
   auto run = [&](bool vulkan) {
     flutter::SelectStartupRenderer(vulkan);
-    std::cerr << "Starting renderer: " << (vulkan ? "Vulkan" : "GLES3") << '\n';
     FlutterWindow window(view_properties, project);
     if (!window.OnCreate()) {
       window.OnDestroy();
       return false;
     }
+    std::cout << "Graphics API: "
+              << (vulkan ? "Vulkan" : "OpenGL ES 3") << std::endl;
     window.Run();
     window.OnDestroy();
     return true;
