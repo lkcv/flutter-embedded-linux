@@ -23,6 +23,7 @@
 #include <unordered_map>
 
 #include "flutter/shell/platform/linux_embedded/logger.h"
+#include "flutter/shell/platform/linux_embedded/runtime_options.h"
 #include "flutter/shell/platform/linux_embedded/surface/context_egl.h"
 #ifdef USE_VULKAN
 #include "flutter/shell/platform/linux_embedded/vulkan_trace.h"
@@ -53,6 +54,7 @@ constexpr char kCursorNameNone[] = "none";
 constexpr char kClipboardMimeTypeText[] = "text/plain";
 #ifdef USE_VULKAN
 bool PresentationTimingEnabled() {
+  if (!VulkanRendererSelected()) return false;
   static const bool enabled = [] {
     const char* value = std::getenv("SONY_VULKAN_PRESENT_TIMING");
     return value && std::string(value) == "1";
@@ -1559,6 +1561,13 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
                                               bool enable_impeller) {
   enable_impeller_ = enable_impeller;
 
+#ifdef USE_VULKAN
+  if (VulkanRendererSelected() && !LoadVulkanLoader()) {
+    MarkVulkanStartupFailure();
+    return false;
+  }
+#endif
+
   if (!display_valid_) {
     ELINUX_LOG(ERROR) << "Wayland display is invalid.";
     return false;
@@ -1603,11 +1612,8 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
     std::swap(width_px, height_px);
   }
   native_window_ = std::make_unique<NativeWindowWayland>(
-      wl_compositor_, width_px, height_px, view_properties_.enable_vsync
-#ifdef USE_VULKAN
-      , false
-#endif
-  );
+      wl_compositor_, width_px, height_px, view_properties_.enable_vsync,
+      !VulkanRendererSelected());
   if (!native_window_->IsValid()) return false;
 
   wl_surface_add_listener(native_window_->Surface(), &kWlSurfaceListener, this);
@@ -1649,12 +1655,12 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
   wait_for_configure_ = true;
   wl_surface_commit(native_window_->Surface());
 
-#ifndef USE_VULKAN
-  render_surface_ = std::make_unique<SurfaceGl>(std::make_unique<ContextEgl>(
-      std::make_unique<EnvironmentEgl>(EGL_PLATFORM_WAYLAND_KHR, wl_display_),
-      enable_impeller));
-  render_surface_->SetNativeWindow(native_window_.get());
-#endif
+  if (!VulkanRendererSelected()) {
+    render_surface_ = std::make_unique<SurfaceGl>(std::make_unique<ContextEgl>(
+        std::make_unique<EnvironmentEgl>(EGL_PLATFORM_WAYLAND_KHR, wl_display_),
+        enable_impeller));
+    if (!render_surface_->SetNativeWindow(native_window_.get())) return false;
+  }
 
   if (view_properties_.use_window_decoration) {
     if (zxdg_decoration_manager_v1_) {
@@ -1681,32 +1687,37 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
   }
 
 #ifdef USE_VULKAN
-  // The initial configure may replace the requested dimensions (tiling WM).
-  if (current_rotation_ != 0) {
-    ELINUX_LOG(ERROR) << "Vulkan runner does not support rotated views yet.";
-    return false;
+  if (VulkanRendererSelected()) {
+    // The initial configure may replace the requested dimensions (tiling WM).
+    if (current_rotation_ != 0) {
+      ELINUX_LOG(ERROR) << "Vulkan runner does not support rotated views yet.";
+      MarkVulkanStartupFailure();
+      return false;
+    }
+    const char* gpu = std::getenv("SONY_VULKAN_GPU");
+    const char* validation = std::getenv("SONY_VULKAN_VALIDATION");
+    vulkan_context_ = std::make_unique<ContextVulkan>();
+    if (!vulkan_context_->Initialize(wl_display_, native_window_->Surface(),
+                                     gpu ? gpu : "",
+                                     validation && std::string(validation) == "1", true)) {
+      MarkVulkanStartupFailure();
+      return false;
+    }
+    vulkan_bridge_ = std::make_unique<ImpellerVulkanBridge>(*vulkan_context_);
+    if (!vulkan_bridge_->Initialize(GetCurrentWidth(), GetCurrentHeight())) {
+      MarkVulkanStartupFailure();
+      return false;
+    }
   }
-  const char* gpu = std::getenv("SONY_VULKAN_GPU");
-  const char* validation = std::getenv("SONY_VULKAN_VALIDATION");
-  vulkan_context_ = std::make_unique<ContextVulkan>();
-  if (!vulkan_context_->Initialize(wl_display_, native_window_->Surface(),
-                                   gpu ? gpu : "",
-                                   validation && std::string(validation) == "1", true))
-    return false;
-  vulkan_bridge_ = std::make_unique<ImpellerVulkanBridge>(*vulkan_context_);
-  if (!vulkan_bridge_->Initialize(GetCurrentWidth(), GetCurrentHeight()))
-    return false;
 #endif
   return true;
 }
 
 void ELinuxWindowWayland::CreateDecoration(int32_t width_dip,
                                            int32_t height_dip) {
-#ifdef USE_VULKAN
   // The legacy client decoration renderer creates an EGL context.
-  // Use compositor decorations or an undecorated surface for now.
-  return;
-#endif
+  // Use compositor decorations or an undecorated surface for Vulkan.
+  if (VulkanRendererSelected()) return;
   if (window_decorations_) {
     ELINUX_LOG(WARNING) << "Window decoration has already created";
     return;
@@ -1858,15 +1869,16 @@ void ELinuxWindowWayland::SetClipboardData(const std::string& data) {
 
 bool ELinuxWindowWayland::IsValid() const {
 #ifdef USE_VULKAN
-  return display_valid_ && native_window_ && native_window_->IsValid() &&
-         vulkan_bridge_ && !vulkan_bridge_->failed();
-#else
+  if (VulkanRendererSelected()) {
+    return display_valid_ && native_window_ && native_window_->IsValid() &&
+           vulkan_bridge_ && !vulkan_bridge_->failed();
+  }
+#endif
   if (!display_valid_ || !native_window_ || !render_surface_ ||
       !native_window_->IsValid() || !render_surface_->IsValid()) {
     return false;
   }
   return true;
-#endif
 }
 
 void ELinuxWindowWayland::WlRegistryHandler(wl_registry* wl_registry,

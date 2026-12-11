@@ -11,6 +11,7 @@
 
 #include "flutter_embedder_options.h"
 #include "flutter_window.h"
+#include "flutter/shell/platform/linux_embedded/runtime_options.h"
 
 int main(int argc, char** argv) {
   FlutterEmbedderOptions options;
@@ -41,13 +42,38 @@ int main(int argc, char** argv) {
   view_properties.scale_factor = options.ScaleFactor();
   view_properties.enable_vsync = options.EnableVsync();
 
-  // The Flutter instance hosted by this window.
-  FlutterWindow window(view_properties, project);
-  if (!window.OnCreate()) {
-    return 0;
+  const char* requested = std::getenv("SONY_RENDERER");
+  const std::string renderer = requested ? requested : "auto";
+  if (renderer != "auto" && renderer != "vulkan" && renderer != "gles3") {
+    std::cerr << "SONY_RENDERER must be auto, vulkan or gles3.\n";
+    return 1;
   }
-  window.Run();
-  window.OnDestroy();
+  if (renderer == "vulkan" && !flutter::VulkanRendererCompiled()) {
+    std::cerr << "Vulkan support is not compiled into this runner.\n";
+    return 1;
+  }
 
-  return 0;
+  auto run = [&](bool vulkan) {
+    flutter::SelectStartupRenderer(vulkan);
+    std::cerr << "Starting renderer: " << (vulkan ? "Vulkan" : "GLES3") << '\n';
+    FlutterWindow window(view_properties, project);
+    if (!window.OnCreate()) {
+      window.OnDestroy();
+      return false;
+    }
+    window.Run();
+    window.OnDestroy();
+    return true;
+  };
+
+  const bool prefer_vulkan = renderer != "gles3" &&
+                             flutter::VulkanRendererCompiled();
+  if (run(prefer_vulkan)) return 0;
+  if (renderer == "auto" && prefer_vulkan && flutter::VulkanStartupFailed()) {
+    // The failed view, engine, bridge and Wayland connection are gone.
+    // Reconstruct the GLES3 task runner and vsync waiter with legacy defaults.
+    std::cerr << "Vulkan startup failed; retrying with GLES3.\n";
+    if (run(false)) return 0;
+  }
+  return 1;
 }

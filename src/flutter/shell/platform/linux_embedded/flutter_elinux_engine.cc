@@ -14,6 +14,7 @@
 #include "flutter/shell/platform/common/json_message_codec.h"
 #include "flutter/shell/platform/linux_embedded/flutter_elinux_view.h"
 #include "flutter/shell/platform/linux_embedded/logger.h"
+#include "flutter/shell/platform/linux_embedded/runtime_options.h"
 #include "flutter/shell/platform/linux_embedded/system_utils.h"
 #include "flutter/shell/platform/linux_embedded/task_runner.h"
 #include "flutter/shell/platform/linux_embedded/vsync_timing.h"
@@ -165,9 +166,9 @@ FlutterELinuxEngine::FlutterELinuxEngine(const FlutterProjectBundle& project)
   message_dispatcher_ =
       std::make_unique<IncomingMessageDispatcher>(messenger_.get());
 
-#ifndef USE_VULKAN
-  FlutterELinuxTextureRegistrar::ResolveGlFunctions(gl_procs_);
-#endif
+  if (!VulkanRendererSelected()) {
+    FlutterELinuxTextureRegistrar::ResolveGlFunctions(gl_procs_);
+  }
   texture_registrar_ =
       std::make_unique<FlutterELinuxTextureRegistrar>(this, gl_procs_);
 
@@ -277,30 +278,36 @@ bool FlutterELinuxEngine::RunWithEntrypoint(const char* entrypoint) {
     std::cout << message << std::endl;
   };
 
+  FlutterRendererConfig renderer_config = {};
 #ifdef USE_VULKAN
-  auto* bridge = view_ ? view_->GetVulkanBridge() : nullptr;
-  if (!bridge) {
-    ELINUX_LOG(ERROR) << "Vulkan runner has no rendering bridge.";
-    return false;
-  }
-  auto renderer_config = bridge->RendererConfig();
-  renderer_config.vulkan.get_next_image_callback =
-      [](void* user_data, const FlutterFrameInfo* frame) -> FlutterVulkanImage {
-    auto* host = static_cast<FlutterELinuxEngine*>(user_data);
-    return host->view()->GetVulkanBridge()->Acquire(*frame);
-  };
-  renderer_config.vulkan.present_image_callback =
-      [](void* user_data, const FlutterVulkanImage* image) -> bool {
-    auto* host = static_cast<FlutterELinuxEngine*>(user_data);
-    return host->view()->GetVulkanBridge()->Present(*image);
-  };
-#else
-  auto renderer_config = GetRendererConfig();
+  if (VulkanRendererSelected()) {
+    auto* bridge = view_ ? view_->GetVulkanBridge() : nullptr;
+    if (!bridge) {
+      ELINUX_LOG(ERROR) << "Vulkan runner has no rendering bridge.";
+      MarkVulkanStartupFailure();
+      return false;
+    }
+    renderer_config = bridge->RendererConfig();
+    renderer_config.vulkan.get_next_image_callback =
+        [](void* user_data, const FlutterFrameInfo* frame) -> FlutterVulkanImage {
+      auto* host = static_cast<FlutterELinuxEngine*>(user_data);
+      return host->view()->GetVulkanBridge()->Acquire(*frame);
+    };
+    renderer_config.vulkan.present_image_callback =
+        [](void* user_data, const FlutterVulkanImage* image) -> bool {
+      auto* host = static_cast<FlutterELinuxEngine*>(user_data);
+      return host->view()->GetVulkanBridge()->Present(*image);
+    };
+  } else
 #endif
+  {
+    renderer_config = GetRendererConfig();
+  }
   auto result = embedder_api_.Run(FLUTTER_ENGINE_VERSION, &renderer_config,
                                   &args, this, &engine_);
   if (result != kSuccess || engine_ == nullptr) {
     ELINUX_LOG(ERROR) << "Failed to start Flutter engine: error " << result;
+    MarkVulkanStartupFailure();
     return false;
   }
 

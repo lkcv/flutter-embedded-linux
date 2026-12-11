@@ -3,6 +3,9 @@
 
 #include <wayland-client.h>
 #include <vulkan/vulkan.h>
+#ifdef SONY_OPTIONAL_VULKAN_LOADER
+#include "vulkan_loader.h"
+#endif
 #include <mutex>
 #include <string>
 #include <vector>

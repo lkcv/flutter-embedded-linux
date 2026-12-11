@@ -93,7 +93,11 @@ if(USE_VULKAN)
     message(FATAL_ERROR "USE_VULKAN requires the Wayland backend")
   endif()
   find_package(Vulkan REQUIRED)
-  add_definitions(-DUSE_VULKAN -DVK_USE_PLATFORM_WAYLAND_KHR)
+  if(NOT USE_GLES3)
+    message(FATAL_ERROR "The dual-renderer Wayland runner requires USE_GLES3")
+  endif()
+  add_definitions(-DUSE_VULKAN -DVK_USE_PLATFORM_WAYLAND_KHR
+                  -DSONY_OPTIONAL_VULKAN_LOADER)
   list(APPEND DISPLAY_BACKEND_SRC
     "src/flutter/shell/platform/linux_embedded/surface/context_vulkan.cc"
     "src/flutter/shell/platform/linux_embedded/surface/swapchain_vulkan.cc"
@@ -271,7 +275,8 @@ target_link_libraries(${TARGET}
 )
 
 if(USE_VULKAN)
-  target_link_libraries(${TARGET} PRIVATE Vulkan::Vulkan)
+  target_include_directories(${TARGET} PRIVATE ${Vulkan_INCLUDE_DIRS})
+  target_link_libraries(${TARGET} PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 if(${BACKEND_TYPE} MATCHES "^DRM-(GBM|EGLSTREAM)$")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Wayland runner (GLES3 or Impeller/Vulkan) for the matching engine.
+# Build the dual-renderer Wayland runner (or GLES3-only) for the matching engine.
 # Run from any directory, inside the configured Linux build environment.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ if [[ ! -f build/libflutter_engine.so ]]; then
   exit 1
 fi
 
-case "${SONY_RENDERER:-gles3}" in
+case "${SONY_RENDERER:-vulkan}" in
   gles3) build_dir=build; use_vulkan=OFF ;;
   vulkan) build_dir=build/vulkan-runner; use_vulkan=ON ;;
   *) echo 'SONY_RENDERER must be gles3 or vulkan.' >&2; exit 1 ;;

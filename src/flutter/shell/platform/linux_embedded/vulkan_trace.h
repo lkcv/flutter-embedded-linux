@@ -9,6 +9,9 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifdef USE_VULKAN
+#include "runtime_options.h"
+#endif
 
 namespace flutter {
 namespace vulkan_trace {
@@ -19,7 +22,12 @@ inline const char* Path() {
   static const char* path = std::getenv("SONY_VULKAN_TRACE");
   return path;
 }
-inline bool Enabled() { return Path() && *Path(); }
+inline bool Enabled() {
+#ifdef USE_VULKAN
+  if (!VulkanRendererSelected()) return false;
+#endif
+  return Path() && *Path();
+}
 inline uint64_t Now() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
