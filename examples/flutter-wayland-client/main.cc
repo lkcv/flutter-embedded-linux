@@ -42,10 +42,10 @@ int main(int argc, char** argv) {
   view_properties.scale_factor = options.ScaleFactor();
   view_properties.enable_vsync = options.EnableVsync();
 
-  const char* requested = std::getenv("SONY_RENDERER");
+  const char* requested = std::getenv("RENDERER");
   const std::string renderer = requested ? requested : "auto";
   if (renderer != "auto" && renderer != "vulkan" && renderer != "gles3") {
-    std::cerr << "SONY_RENDERER must be auto, vulkan or gles3.\n";
+    std::cerr << "RENDERER must be auto, vulkan or gles3.\n";
     return 1;
   }
   if (renderer == "vulkan" && !flutter::VulkanRendererCompiled()) {

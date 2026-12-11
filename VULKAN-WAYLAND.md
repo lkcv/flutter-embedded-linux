@@ -8,9 +8,9 @@ retains the GLES3-only development build in `build/`.
 The standalone `build-vulkan-probe.sh` is a separate development tool,
 not part of the production runner.
 
-At runtime the dual runner defaults to `SONY_RENDERER=auto`: try Vulkan,
+At runtime the dual runner defaults to `RENDERER=auto`: try Vulkan,
 then construct a fresh GLES3 controller on Vulkan initialization failure.
-Use `SONY_RENDERER=vulkan` or `SONY_RENDERER=gles3` to force one backend.
+Use `RENDERER=vulkan` or `RENDERER=gles3` to force one backend.
 A forced Vulkan failure exits nonzero rather than falling back. No renderer
 switching occurs after startup. The Vulkan loader is opened only when Vulkan
 is selected; a missing loader or required entry point permits GLES3 fallback.
