@@ -8,6 +8,7 @@
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 
+#include <cstdlib>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -52,6 +53,8 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
 
   // |FlutterWindowBindingHandler|
   bool DispatchEvent() override;
+  bool DispatchEventWithTimeout(uint64_t timeout_ns, int task_fd,
+                                int vsync_fd) override;
 
   // |FlutterWindowBindingHandler|
   bool CreateRenderSurface(int32_t width_px,
@@ -66,6 +69,11 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
 
   // |FlutterWindowBindingHandler|
   ELinuxRenderSurfaceTarget* GetRenderSurfaceTarget() const override;
+#ifdef USE_VULKAN
+  ImpellerVulkanBridge* GetVulkanBridge() const override {
+    return vulkan_bridge_.get();
+  }
+#endif
 
   // |FlutterWindowBindingHandler|
   uint16_t GetRotationDegree() const override;
@@ -146,6 +154,11 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
 
   std::unique_ptr<NativeWindowWayland> native_window_;
   std::unique_ptr<SurfaceGl> render_surface_;
+#ifdef USE_VULKAN
+  // Destroy the bridge before the device, and the device before wl_surface.
+  std::unique_ptr<ContextVulkan> vulkan_context_;
+  std::unique_ptr<ImpellerVulkanBridge> vulkan_bridge_;
+#endif
 
   // decorations.
   std::unique_ptr<WindowDecorationsWayland> window_decorations_;
@@ -177,9 +190,9 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
   std::unordered_map<wl_seat*, seat_inputs> seat_inputs_map_;
   std::unordered_set<uint32_t> pressed_keys_;
   std::unordered_map<uint32_t, wl_seat*> registry_names_to_seat_ptr_;
-  wl_surface* wl_cursor_surface_;
+  wl_surface* wl_cursor_surface_ = nullptr;
   xdg_wm_base* xdg_wm_base_;
-  xdg_surface* xdg_surface_;
+  xdg_surface* xdg_surface_ = nullptr;
   xdg_toplevel* xdg_toplevel_;
 
   // text-input protocol for onscreen keyboard inputs.
@@ -195,7 +208,7 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
   // Frame information for Vsync events.
   wp_presentation* wp_presentation_;
   uint32_t wp_presentation_clk_id_;
-  uint64_t last_frame_time_nanos_;
+  uint64_t last_frame_time_nanos_ = 0;
 
   CursorInfo cursor_info_;
   size_t cursor_size_;

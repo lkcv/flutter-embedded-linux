@@ -12,6 +12,10 @@
 #include "flutter/shell/platform/linux_embedded/surface/surface_gl.h"
 #include "flutter/shell/platform/linux_embedded/window_binding_handler_delegate.h"
 
+#ifdef USE_VULKAN
+#include "flutter/shell/platform/linux_embedded/surface/impeller_vulkan_bridge.h"
+#endif
+
 namespace flutter {
 
 class FlutterWindowsView;
@@ -33,6 +37,12 @@ class WindowBindingHandler {
   // you have to call this every time in the main loop.
   virtual bool DispatchEvent() = 0;
 
+  // Optional deadline-aware dispatch. Descriptors are borrowed and must not
+  // be drained here. Backends without blocking dispatch keep their old path.
+  virtual bool DispatchEventWithTimeout(uint64_t, int, int) {
+    return DispatchEvent();
+  }
+
   // Create a surface.
   // @param[in] width_px         Physical width of the surface.
   // @param[in] height_px        Physical height of the surface.
@@ -47,6 +57,9 @@ class WindowBindingHandler {
   // Returns a valid ELinuxRenderSurfaceTarget representing the backing
   // window.
   virtual ELinuxRenderSurfaceTarget* GetRenderSurfaceTarget() const = 0;
+#ifdef USE_VULKAN
+  virtual ImpellerVulkanBridge* GetVulkanBridge() const { return nullptr; }
+#endif
 
   // Sets the delegate used to communicate state changes from window to view
   // such as key presses, mouse position updates etc.

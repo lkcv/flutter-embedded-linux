@@ -71,6 +71,10 @@ uint64_t FlutterDesktopEngineProcessMessages(FlutterDesktopEngineRef engine) {
       .count();
 }
 
+int FlutterDesktopEngineGetVsyncWakeupFd(FlutterDesktopEngineRef engine) {
+  return EngineFromHandle(engine)->GetVsyncWakeupFd();
+}
+
 FlutterDesktopViewControllerRef FlutterDesktopViewControllerCreate(
     const FlutterDesktopViewProperties* view_properties,
     FlutterDesktopEngineRef engine) {
@@ -131,6 +135,11 @@ FlutterDesktopViewRef FlutterDesktopViewControllerGetView(
 
 bool FlutterDesktopViewDispatchEvent(FlutterDesktopViewRef view) {
   return ViewFromHandle(view)->DispatchEvent();
+}
+
+bool FlutterDesktopViewDispatchEventWithTimeout(FlutterDesktopViewRef view,
+                                                uint64_t timeout_ns) {
+  return ViewFromHandle(view)->DispatchEventWithTimeout(timeout_ns);
 }
 
 int32_t FlutterDesktopViewGetFrameRate(FlutterDesktopViewRef view) {

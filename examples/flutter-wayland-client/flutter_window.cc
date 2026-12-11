@@ -4,12 +4,21 @@
 
 #include "flutter_window.h"
 
+#include <poll.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <chrono>
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include <thread>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "flutter/shell/platform/linux_embedded/runtime_options.h"
 
 FlutterWindow::FlutterWindow(
     const flutter::FlutterViewController::ViewProperties view_properties,
@@ -39,6 +48,29 @@ void FlutterWindow::OnDestroy() {
 }
 
 void FlutterWindow::Run() {
+  if (flutter::DeadlineEventLoopEnabled()) {
+    std::cerr << "Platform event loop: deadline (ppoll)" << std::endl;
+    auto* engine = flutter_view_controller_->engine();
+    auto* view = flutter_view_controller_->view();
+    // Retain periodic gamepad polling and lifecycle redraw checks even when
+    // no Wayland or engine event arrives. No whole-millisecond rounding.
+    do {
+      const auto delay = engine->ProcessMessages();
+      const int32_t rate = view->GetFrameRate();
+      const auto poll_cap = std::chrono::nanoseconds(
+          std::min<uint64_t>(1000000000000ULL / (rate > 0 ? rate : 60000),
+                             16666667ULL));
+      const auto wait = std::max(std::chrono::nanoseconds::zero(),
+                                 std::min(delay, poll_cap));
+      if (!view->DispatchEventWithTimeout(wait.count())) return;
+    } while (true);
+  }
+
+  // Legacy polling path, optionally interruptible by a vsync request.
+  int vsync_fd = flutter_view_controller_->engine()->GetVsyncWakeupFd();
+  if (vsync_fd >= 0) {
+    std::cerr << "Vsync wakeup: eventfd" << std::endl;
+  }
   // Main loop.
   auto next_flutter_event_time =
       std::chrono::steady_clock::time_point::clock::now();
@@ -49,8 +81,24 @@ void FlutterWindow::Run() {
           std::max(std::chrono::nanoseconds(0),
                    next_flutter_event_time -
                        std::chrono::steady_clock::time_point::clock::now());
-      std::this_thread::sleep_for(
-          std::chrono::duration_cast<std::chrono::milliseconds>(wait_duration));
+      const auto wait_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(wait_duration);
+      if (vsync_fd >= 0) {
+        pollfd fd{vsync_fd, POLLIN, 0};
+        const int timeout = static_cast<int>(std::min<int64_t>(
+            wait_ms.count(), std::numeric_limits<int>::max()));
+        const int result = poll(&fd, 1, timeout);
+        // The waiter, not the runner, drains the fd with its baton.
+        // EINTR simply lets the loop dispatch again.
+        if ((result < 0 && errno != EINTR) ||
+            (result > 0 && (fd.revents & (POLLERR | POLLHUP | POLLNVAL)))) {
+          std::cerr << "Vsync wakeup poll failed; using polling." << std::endl;
+          vsync_fd = -1;
+          std::this_thread::sleep_for(wait_ms);
+        }
+      } else {
+        std::this_thread::sleep_for(wait_ms);
+      }
     }
 
     // Processes any pending events in the Flutter engine, and returns the

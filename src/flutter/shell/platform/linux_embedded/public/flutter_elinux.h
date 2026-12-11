@@ -161,6 +161,11 @@ FlutterDesktopViewControllerGetView(FlutterDesktopViewControllerRef controller);
 
 FLUTTER_EXPORT bool FlutterDesktopViewDispatchEvent(FlutterDesktopViewRef view);
 
+// Dispatches events, waiting for at most timeout_ns on Wayland. Call on the
+// platform thread. Engine-owned task and vsync notifications interrupt it.
+FLUTTER_EXPORT bool FlutterDesktopViewDispatchEventWithTimeout(
+    FlutterDesktopViewRef view, uint64_t timeout_ns);
+
 // Returns the display frame rate by the given controller.
 FLUTTER_EXPORT int32_t
 FlutterDesktopViewGetFrameRate(FlutterDesktopViewRef view);
@@ -200,6 +205,11 @@ FLUTTER_EXPORT bool FlutterDesktopEngineRun(FlutterDesktopEngineRef engine,
 // last return value from this function.
 FLUTTER_EXPORT uint64_t
 FlutterDesktopEngineProcessMessages(FlutterDesktopEngineRef engine);
+
+// Returns a borrowed, poll-only vsync wakeup fd, or -1 if disabled.
+// The engine owns and drains this descriptor; callers must not read or close it.
+FLUTTER_EXPORT int
+FlutterDesktopEngineGetVsyncWakeupFd(FlutterDesktopEngineRef engine);
 
 FLUTTER_EXPORT void FlutterDesktopEngineReloadSystemFonts(
     FlutterDesktopEngineRef engine);

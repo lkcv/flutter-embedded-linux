@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Sony eLinux Wayland example runner with Kurage's required options.
+# Build the Wayland runner (GLES3 or Impeller/Vulkan) for the matching engine.
 # Run from any directory, inside the configured Linux build environment.
 set -euo pipefail
 
@@ -11,12 +11,19 @@ if [[ ! -f build/libflutter_engine.so ]]; then
   exit 1
 fi
 
-cmake -S . -B build \
+case "${SONY_RENDERER:-gles3}" in
+  gles3) build_dir=build; use_vulkan=OFF ;;
+  vulkan) build_dir=build/vulkan-runner; use_vulkan=ON ;;
+  *) echo 'SONY_RENDERER must be gles3 or vulkan.' >&2; exit 1 ;;
+esac
+
+cmake -S . -B "$build_dir" \
   -DUSER_PROJECT_PATH=examples/flutter-wayland-client \
   -DFLUTTER_RELEASE=ON \
   -DUSE_GLES3=ON \
+  -DUSE_VULKAN="$use_vulkan" \
   -DENABLE_VSYNC=ON \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel "${JOBS:-$(nproc)}"
+cmake --build "$build_dir" --parallel "${JOBS:-$(nproc)}"
 
-printf '\nBuilt %s/build/flutter-client\n' "$SOURCE"
+printf '\nBuilt %s/%s/flutter-client\n' "$SOURCE" "$build_dir"

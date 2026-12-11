@@ -29,7 +29,10 @@ class TaskRunner {
   TaskRunner(std::thread::id main_thread_id,
              CurrentTimeProc get_current_time,
              const TaskExpiredCallback& on_task_expired);
-  ~TaskRunner() = default;
+  ~TaskRunner();
+
+  // Borrowed, poll-only descriptor. ProcessTasks drains the notification.
+  int wakeup_fd() const { return wakeup_fd_; }
 
   // Returns if the current thread is the UI thread.
   bool RunsTasksOnCurrentThread() const;
@@ -82,6 +85,7 @@ class TaskRunner {
   std::thread::id main_thread_id_;
   CurrentTimeProc get_current_time_;
   TaskExpiredCallback on_task_expired_;
+  int wakeup_fd_ = -1;
   std::mutex task_queue_mutex_;
   std::priority_queue<Task, std::deque<Task>, Task::Comparer> task_queue_;
 };

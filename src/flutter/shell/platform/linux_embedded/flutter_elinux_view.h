@@ -42,6 +42,11 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
   // Dispatches window events such as mouse and keyboard inputs. For Wayland,
   // you have to call this every time in the main loop.
   bool DispatchEvent();
+  bool DispatchEventWithTimeout(uint64_t timeout_ns) {
+    return binding_handler_->DispatchEventWithTimeout(
+        timeout_ns, engine_->task_runner()->wakeup_fd(),
+        engine_->GetVsyncWakeupFd());
+  }
 
   // Configures the window instance with an instance of a running Flutter
   // engine.
@@ -61,6 +66,11 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
 
   // Return the currently configured ELinuxRenderSurfaceTarget.
   ELinuxRenderSurfaceTarget* GetRenderSurfaceTarget() const;
+#ifdef USE_VULKAN
+  ImpellerVulkanBridge* GetVulkanBridge() const {
+    return binding_handler_->GetVulkanBridge();
+  }
+#endif
 
   // Returns the FlutterTransformation of this view.
   FlutterTransformation GetRootSurfaceTransformation();

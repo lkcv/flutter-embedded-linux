@@ -16,6 +16,7 @@
 #include "flutter/shell/platform/linux_embedded/logger.h"
 #include "flutter/shell/platform/linux_embedded/system_utils.h"
 #include "flutter/shell/platform/linux_embedded/task_runner.h"
+#include "flutter/shell/platform/linux_embedded/vsync_timing.h"
 
 namespace flutter {
 
@@ -164,7 +165,9 @@ FlutterELinuxEngine::FlutterELinuxEngine(const FlutterProjectBundle& project)
   message_dispatcher_ =
       std::make_unique<IncomingMessageDispatcher>(messenger_.get());
 
+#ifndef USE_VULKAN
   FlutterELinuxTextureRegistrar::ResolveGlFunctions(gl_procs_);
+#endif
   texture_registrar_ =
       std::make_unique<FlutterELinuxTextureRegistrar>(this, gl_procs_);
 
@@ -274,7 +277,26 @@ bool FlutterELinuxEngine::RunWithEntrypoint(const char* entrypoint) {
     std::cout << message << std::endl;
   };
 
+#ifdef USE_VULKAN
+  auto* bridge = view_ ? view_->GetVulkanBridge() : nullptr;
+  if (!bridge) {
+    ELINUX_LOG(ERROR) << "Vulkan runner has no rendering bridge.";
+    return false;
+  }
+  auto renderer_config = bridge->RendererConfig();
+  renderer_config.vulkan.get_next_image_callback =
+      [](void* user_data, const FlutterFrameInfo* frame) -> FlutterVulkanImage {
+    auto* host = static_cast<FlutterELinuxEngine*>(user_data);
+    return host->view()->GetVulkanBridge()->Acquire(*frame);
+  };
+  renderer_config.vulkan.present_image_callback =
+      [](void* user_data, const FlutterVulkanImage* image) -> bool {
+    auto* host = static_cast<FlutterELinuxEngine*>(user_data);
+    return host->view()->GetVulkanBridge()->Present(*image);
+  };
+#else
   auto renderer_config = GetRendererConfig();
+#endif
   auto result = embedder_api_.Run(FLUTTER_ENGINE_VERSION, &renderer_config,
                                   &args, this, &engine_);
   if (result != kSuccess || engine_ == nullptr) {
@@ -450,17 +472,23 @@ bool FlutterELinuxEngine::PostRasterThreadTask(fml::closure callback) {
 
 void FlutterELinuxEngine::OnVsync(uint64_t last_frame_time_nanos,
                                   uint64_t vsync_interval_time_nanos) {
-  uint64_t current_time_nanos = embedder_api_.GetCurrentTime();
-  uint64_t after_vsync_passed_time_nanos =
-      (current_time_nanos - last_frame_time_nanos) % vsync_interval_time_nanos;
-  uint64_t frame_start_time_nanos =
-      current_time_nanos +
-      (vsync_interval_time_nanos - after_vsync_passed_time_nanos);
-  uint64_t frame_target_time_nanos =
-      frame_start_time_nanos + vsync_interval_time_nanos;
-
-  vsync_waiter_->NotifyVsync(engine_, &embedder_api_, frame_start_time_nanos,
-                             frame_target_time_nanos);
+  if (!engine_) return;
+  const uint64_t now = embedder_api_.GetCurrentTime();
+#ifdef USE_VULKAN
+  if (auto* bridge = view_ ? view_->GetVulkanBridge() : nullptr) {
+    bridge->SetRefreshInterval(vsync_interval_time_nanos);
+    if (bridge->TakeRedrawRequest(now)) {
+      const auto result = embedder_api_.ScheduleFrame(engine_);
+      if (result != kSuccess) {
+        ELINUX_LOG(ERROR) << "Failed to schedule Vulkan recovery frame: " << result;
+      }
+    }
+  }
+#endif
+  const auto timing = PredictVsync(now, last_frame_time_nanos,
+                                   vsync_interval_time_nanos);
+  vsync_waiter_->NotifyVsync(engine_, &embedder_api_, timing.start,
+                             timing.target, last_frame_time_nanos);
 }
 
 void FlutterELinuxEngine::UpdateAccessibilityFeatures(

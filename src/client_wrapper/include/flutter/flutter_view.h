@@ -24,6 +24,10 @@ class FlutterView {
   // you have to call this every time in the main loop.
   bool DispatchEvent() { return FlutterDesktopViewDispatchEvent(view_); }
 
+  bool DispatchEventWithTimeout(uint64_t timeout_ns) {
+    return FlutterDesktopViewDispatchEventWithTimeout(view_, timeout_ns);
+  }
+
   // Returns the display frame rate.
   int32_t GetFrameRate() { return FlutterDesktopViewGetFrameRate(view_); }
 

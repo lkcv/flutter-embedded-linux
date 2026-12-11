@@ -96,6 +96,15 @@ void FlutterELinuxView::RegisterPlatformViewFactory(
 
 void FlutterELinuxView::OnWindowSizeChanged(size_t width_px,
                                             size_t height_px) const {
+#ifdef USE_VULKAN
+  // Recreate WSI images on the raster thread for the actual Flutter frame size.
+  if (auto* bridge = GetVulkanBridge()) {
+    bridge->SetWindowExtent(width_px, height_px);
+    if (width_px && height_px)
+      SendWindowMetrics(width_px, height_px, binding_handler_->GetDpiScale());
+    return;
+  }
+#endif
   if (!GetRenderSurfaceTarget()->OnScreenSurfaceResize(width_px, height_px)) {
     ELINUX_LOG(ERROR) << "Failed to change surface size.";
     return;

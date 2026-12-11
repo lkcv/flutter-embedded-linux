@@ -7,18 +7,26 @@
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <codecvt>
+#include <cstdio>
+#include <cstdlib>
 #include <locale>
 #include <unordered_map>
 
 #include "flutter/shell/platform/linux_embedded/logger.h"
 #include "flutter/shell/platform/linux_embedded/surface/context_egl.h"
+#ifdef USE_VULKAN
+#include "flutter/shell/platform/linux_embedded/vulkan_trace.h"
+#endif
 
 namespace flutter {
 
@@ -43,6 +51,15 @@ constexpr char kWlCursorThemeWatch[] = "watch";
 constexpr char kCursorNameNone[] = "none";
 
 constexpr char kClipboardMimeTypeText[] = "text/plain";
+#ifdef USE_VULKAN
+bool PresentationTimingEnabled() {
+  static const bool enabled = [] {
+    const char* value = std::getenv("SONY_VULKAN_PRESENT_TIMING");
+    return value && std::string(value) == "1";
+  }();
+  return enabled;
+}
+#endif
 }  // namespace
 
 const wl_registry_listener ELinuxWindowWayland::kWlRegistryListener = {
@@ -232,12 +249,41 @@ const wp_presentation_feedback_listener
                   << "wp_presentation_feedback_listener.presented";
 
               auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
-              self->last_frame_time_nanos_ =
-                  (((static_cast<uint64_t>(tv_sec_hi) << 32) + tv_sec_lo) *
-                   1000000000) +
-                  tv_nsec;
-              self->frame_rate_ =
-                  static_cast<int32_t>(std::round(1000000000000.0 / refresh));
+#ifdef USE_VULKAN
+              if (vulkan_trace::Enabled()) {
+                const uint64_t ns = (((static_cast<uint64_t>(tv_sec_hi) << 32) |
+                                       tv_sec_lo) * 1000000000ULL) + tv_nsec;
+                // This feedback is sampled, not tied to a particular VkPresent.
+                vulkan_trace::Record("wayland_present_sample", 0, ns,
+                    self->wp_presentation_clk_id_, refresh, flags);
+              }
+              if (PresentationTimingEnabled()) {
+                const uint64_t ns = (((static_cast<uint64_t>(tv_sec_hi) << 32) |
+                                       tv_sec_lo) * 1000000000ULL) + tv_nsec;
+                const uint64_t seq = (static_cast<uint64_t>(seq_hi) << 32) | seq_lo;
+                std::fprintf(stderr,
+                    "[vk-feedback] presented clock=%u time_ns=%llu seq=%llu refresh_ns=%u flags=0x%x\n",
+                    self->wp_presentation_clk_id_, static_cast<unsigned long long>(ns),
+                    static_cast<unsigned long long>(seq), refresh, flags);
+              }
+#endif
+              // Flutter uses the monotonic clock on Linux. Do not mix epochs.
+              if (self->wp_presentation_clk_id_ == CLOCK_MONOTONIC) {
+                const uint64_t presented_nanos =
+                    (((static_cast<uint64_t>(tv_sec_hi) << 32) + tv_sec_lo) *
+                     1000000000) + tv_nsec;
+                if (presented_nanos > self->last_frame_time_nanos_) {
+                  self->last_frame_time_nanos_ = presented_nanos;
+                }
+              }
+              // Zero is valid protocol feedback (unknown refresh interval).
+              // Preserve the last known output refresh rate in that case.
+              if (refresh != 0) {
+                const double rate = std::round(1000000000000.0 / refresh);
+                if (rate > 0 && rate <= INT32_MAX) {
+                  self->frame_rate_ = static_cast<int32_t>(rate);
+                }
+              }
 
               if (self->window_decorations_) {
                 self->window_decorations_->Draw();
@@ -256,6 +302,17 @@ const wp_presentation_feedback_listener
                   << "wp_presentation_feedback_listener.discarded";
 
               auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+#ifdef USE_VULKAN
+              vulkan_trace::Record("wayland_discard_sample");
+              if (PresentationTimingEnabled()) {
+                timespec now{};
+                if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+                  const auto ns = static_cast<unsigned long long>(now.tv_sec) *
+                                  1000000000ULL + now.tv_nsec;
+                  std::fprintf(stderr, "[vk-feedback] discarded received_mono_ns=%llu\n", ns);
+                }
+              }
+#endif
               if (self->window_decorations_) {
                 self->window_decorations_->Draw();
               }
@@ -285,7 +342,9 @@ const wl_callback_listener ELinuxWindowWayland::kWlSurfaceFrameListener = {
             self->window_decorations_->Draw();
           }
 
-          self->last_frame_time_nanos_ = static_cast<uint64_t>(time) * 1000000;
+          // wl_surface.frame timestamps have an unspecified clock epoch and
+          // are only 32 bits wide. Use the engine's monotonic timer fallback.
+          self->last_frame_time_nanos_ = 0;
 
           auto callback = wl_surface_frame(self->native_window_->Surface());
           wl_callback_destroy(wl_callback);
@@ -718,7 +777,7 @@ const wl_output_listener ELinuxWindowWayland::kWlOutputListener = {
         self->display_max_height_ = height;
 
         // Some composers send 0 for the refresh value.
-        if (refresh != 0) {
+        if (refresh > 0) {
           self->frame_rate_ = refresh;
         }
 
@@ -1351,6 +1410,16 @@ int32_t ELinuxWindowWayland::GetFrameRate() {
 }
 
 bool ELinuxWindowWayland::DispatchEvent() {
+  return DispatchEventWithTimeout(0, -1, -1);
+}
+
+bool ELinuxWindowWayland::DispatchEventWithTimeout(uint64_t timeout_ns,
+                                                  int task_fd,
+                                                  int vsync_fd) {
+  const bool deadline_mode = task_fd >= 0 || vsync_fd >= 0 || timeout_ns != 0;
+  // The runner supplies a short bounded timeout. Clamp external callers too.
+  const auto deadline = std::chrono::steady_clock::now() +
+      std::chrono::nanoseconds(std::min<uint64_t>(timeout_ns, 16666667ULL));
   if (!IsValid()) {
     ELINUX_LOG(ERROR) << "Wayland display is invalid.";
     return false;
@@ -1376,39 +1445,105 @@ bool ELinuxWindowWayland::DispatchEvent() {
     NotifyDisplayInfoUpdates();
   }
 
-  // Prepare to call wl_display_read_events.
-  while (wl_display_prepare_read(wl_display_) != 0) {
-    // If Wayland compositor terminates, -1 is returned.
-    auto result = wl_display_dispatch_pending(wl_display_);
-    if (result == -1) {
-      return false;
+  if (!deadline_mode) {
+    // Prepare to call wl_display_read_events.
+    while (wl_display_prepare_read(wl_display_) != 0) {
+      // If Wayland compositor terminates, -1 is returned.
+      auto result = wl_display_dispatch_pending(wl_display_);
+      if (result == -1) {
+        return false;
+      }
     }
-  }
-  wl_display_flush(wl_display_);
+    wl_display_flush(wl_display_);
 
-  // Handle Vsync.
-  if (binding_handler_delegate_) {
-    const uint64_t vsync_interval_time_nanos = 1000000000000 / frame_rate_;
-    binding_handler_delegate_->OnVsync(last_frame_time_nanos_,
-                                       vsync_interval_time_nanos);
-  }
+    // Handle Wayland events.
+    pollfd fds[] = {
+        {wl_display_get_fd(wl_display_), POLLIN},
+    };
+    if (poll(fds, 1, 0) > 0) {
+      auto result = wl_display_read_events(wl_display_);
+      if (result == -1) {
+        return false;
+      }
 
-  // Handle Wayland events.
-  pollfd fds[] = {
-      {wl_display_get_fd(wl_display_), POLLIN},
-  };
-  if (poll(fds, 1, 0) > 0) {
-    auto result = wl_display_read_events(wl_display_);
-    if (result == -1) {
-      return false;
-    }
-
-    result = wl_display_dispatch_pending(wl_display_);
-    if (result == -1) {
-      return false;
+      result = wl_display_dispatch_pending(wl_display_);
+      if (result == -1) {
+        return false;
+      }
+    } else {
+      wl_display_cancel_read(wl_display_);
     }
   } else {
-    wl_display_cancel_read(wl_display_);
+    // Reserve a Wayland read before waiting. Every path after a successful
+    // prepare_read must either read_events or cancel_read, including EINTR
+    // and non-Wayland wakeups. Keep other threads' WSI reads coordinated.
+    bool dispatched = false;
+    while (wl_display_prepare_read(wl_display_) != 0) {
+      const int result = wl_display_dispatch_pending(wl_display_);
+      if (result < 0) return false;
+      dispatched |= result > 0;
+    }
+    short events = POLLIN;
+    if (wl_display_flush(wl_display_) < 0) {
+      if (errno != EAGAIN) {
+        wl_display_cancel_read(wl_display_);
+        return false;
+      }
+      events |= POLLOUT;
+    }
+    pollfd fds[] = {
+        {wl_display_get_fd(wl_display_), events, 0},
+        {task_fd, POLLIN, 0},
+        {vsync_fd, POLLIN, 0},
+    };
+    // Pending callbacks may already have changed the state or posted work.
+    const auto remaining = dispatched || request_redraw_
+        ? std::chrono::nanoseconds::zero()
+        : std::max(std::chrono::nanoseconds::zero(),
+                   std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       deadline - std::chrono::steady_clock::now()));
+    const timespec timeout{static_cast<time_t>(remaining.count() / 1000000000),
+                           static_cast<long>(remaining.count() % 1000000000)};
+#ifdef USE_VULKAN
+    const bool tracing = vulkan_trace::Enabled();
+    const uint64_t wait_begin = tracing ? vulkan_trace::Now() : 0;
+#endif
+    const int result = ppoll(fds, 3, &timeout, nullptr);
+    const int poll_errno = result < 0 ? errno : 0;
+    const short failure = POLLERR | POLLHUP | POLLNVAL;
+#ifdef USE_VULKAN
+    if (tracing) {
+      const uint64_t wake_mask = ((fds[0].revents & POLLIN) ? 1 : 0) |
+                                 ((fds[1].revents & POLLIN) ? 2 : 0) |
+                                 ((fds[2].revents & POLLIN) ? 4 : 0) |
+                                 ((fds[0].revents & POLLOUT) ? 8 : 0);
+      vulkan_trace::Record("platform_wait", 0, remaining.count(),
+          vulkan_trace::Now() - wait_begin, wake_mask, poll_errno);
+    }
+#endif
+    if (result > 0 && !(fds[0].revents & failure) &&
+        (fds[0].revents & POLLIN)) {
+      if (wl_display_read_events(wl_display_) < 0) return false;
+    } else {
+      wl_display_cancel_read(wl_display_);
+    }
+    if ((result < 0 && poll_errno != EINTR) ||
+        (fds[0].revents & failure) || (fds[1].revents & failure) ||
+        (fds[2].revents & failure)) {
+      ELINUX_LOG(ERROR) << "Deadline event poll failed.";
+      return false;
+    }
+    // POLLOUT-only wakeups retry flush on the next pass. Dispatch the default
+    // queue even after cancel_read: WSI may have queued events on another thread.
+    if (wl_display_dispatch_pending(wl_display_) < 0) return false;
+    // Leave task and vsync eventfds to their owners to drain under their locks.
+  }
+
+  // Consume newly dispatched presentation feedback before scheduling vsync.
+  if (binding_handler_delegate_) {
+    const int32_t rate = frame_rate_ > 0 ? frame_rate_ : 60000;
+    const uint64_t interval = 1000000000000ULL / rate;
+    binding_handler_delegate_->OnVsync(last_frame_time_nanos_, interval);
   }
 
   gamepad_input_.Poll(activated_, [this](const char* action, bool pressed) {
@@ -1468,7 +1603,12 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
     std::swap(width_px, height_px);
   }
   native_window_ = std::make_unique<NativeWindowWayland>(
-      wl_compositor_, width_px, height_px, view_properties_.enable_vsync);
+      wl_compositor_, width_px, height_px, view_properties_.enable_vsync
+#ifdef USE_VULKAN
+      , false
+#endif
+  );
+  if (!native_window_->IsValid()) return false;
 
   wl_surface_add_listener(native_window_->Surface(), &kWlSurfaceListener, this);
 
@@ -1509,10 +1649,12 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
   wait_for_configure_ = true;
   wl_surface_commit(native_window_->Surface());
 
+#ifndef USE_VULKAN
   render_surface_ = std::make_unique<SurfaceGl>(std::make_unique<ContextEgl>(
       std::make_unique<EnvironmentEgl>(EGL_PLATFORM_WAYLAND_KHR, wl_display_),
       enable_impeller));
   render_surface_->SetNativeWindow(native_window_.get());
+#endif
 
   if (view_properties_.use_window_decoration) {
     if (zxdg_decoration_manager_v1_) {
@@ -1535,14 +1677,36 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
 
   // Wait for making sure that xdg_surface has been configured.
   while (wait_for_configure_) {
-    wl_display_dispatch(wl_display_);
+    if (wl_display_dispatch(wl_display_) == -1 || !running_) return false;
   }
 
+#ifdef USE_VULKAN
+  // The initial configure may replace the requested dimensions (tiling WM).
+  if (current_rotation_ != 0) {
+    ELINUX_LOG(ERROR) << "Vulkan runner does not support rotated views yet.";
+    return false;
+  }
+  const char* gpu = std::getenv("SONY_VULKAN_GPU");
+  const char* validation = std::getenv("SONY_VULKAN_VALIDATION");
+  vulkan_context_ = std::make_unique<ContextVulkan>();
+  if (!vulkan_context_->Initialize(wl_display_, native_window_->Surface(),
+                                   gpu ? gpu : "",
+                                   validation && std::string(validation) == "1", true))
+    return false;
+  vulkan_bridge_ = std::make_unique<ImpellerVulkanBridge>(*vulkan_context_);
+  if (!vulkan_bridge_->Initialize(GetCurrentWidth(), GetCurrentHeight()))
+    return false;
+#endif
   return true;
 }
 
 void ELinuxWindowWayland::CreateDecoration(int32_t width_dip,
                                            int32_t height_dip) {
+#ifdef USE_VULKAN
+  // The legacy client decoration renderer creates an EGL context.
+  // Use compositor decorations or an undecorated surface for now.
+  return;
+#endif
   if (window_decorations_) {
     ELINUX_LOG(WARNING) << "Window decoration has already created";
     return;
@@ -1555,17 +1719,28 @@ void ELinuxWindowWayland::CreateDecoration(int32_t width_dip,
 }
 
 void ELinuxWindowWayland::DestroyRenderSurface() {
-  // destroy the main surface before destroying the client window on Wayland.
+  // The view has already stopped Flutter before destroying its surface.
   if (window_decorations_) {
     window_decorations_ = nullptr;
   }
+#ifdef USE_VULKAN
+  vulkan_bridge_.reset();
+  vulkan_context_.reset();
+#endif
   render_surface_ = nullptr;
-  native_window_ = nullptr;
-
+  if (zxdg_toplevel_decoration_v1_) {
+    zxdg_toplevel_decoration_v1_destroy(zxdg_toplevel_decoration_v1_);
+    zxdg_toplevel_decoration_v1_ = nullptr;
+  }
+  if (xdg_toplevel_) {
+    xdg_toplevel_destroy(xdg_toplevel_);
+    xdg_toplevel_ = nullptr;
+  }
   if (xdg_surface_) {
     xdg_surface_destroy(xdg_surface_);
     xdg_surface_ = nullptr;
   }
+  native_window_ = nullptr;
 
   if (wl_cursor_surface_) {
     wl_surface_destroy(wl_cursor_surface_);
@@ -1682,11 +1857,16 @@ void ELinuxWindowWayland::SetClipboardData(const std::string& data) {
 }
 
 bool ELinuxWindowWayland::IsValid() const {
+#ifdef USE_VULKAN
+  return display_valid_ && native_window_ && native_window_->IsValid() &&
+         vulkan_bridge_ && !vulkan_bridge_->failed();
+#else
   if (!display_valid_ || !native_window_ || !render_surface_ ||
       !native_window_->IsValid() || !render_surface_->IsValid()) {
     return false;
   }
   return true;
+#endif
 }
 
 void ELinuxWindowWayland::WlRegistryHandler(wl_registry* wl_registry,

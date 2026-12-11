@@ -81,6 +81,10 @@ class FlutterELinuxEngine {
 
   TaskRunner* task_runner() { return task_runner_.get(); }
 
+  int GetVsyncWakeupFd() const {
+    return vsync_waiter_ ? vsync_waiter_->wakeup_fd() : -1;
+  }
+
   FlutterELinuxTextureRegistrar* texture_registrar() {
     return texture_registrar_.get();
   }

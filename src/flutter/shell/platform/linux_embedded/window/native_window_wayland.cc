@@ -11,13 +11,23 @@ namespace flutter {
 NativeWindowWayland::NativeWindowWayland(wl_compositor* compositor,
                                          const size_t width_px,
                                          const size_t height_px,
-                                         bool enable_vsync) {
+                                         bool enable_vsync,
+                                         bool use_egl) {
+  window_ = nullptr;
+  window_offscreen_ = nullptr;
   surface_ = wl_compositor_create_surface(compositor);
   if (!surface_) {
     ELINUX_LOG(ERROR) << "Failed to create the compositor surface.";
     return;
   }
 
+  if (!use_egl) {
+    enable_vsync_ = enable_vsync;
+    width_ = width_px;
+    height_ = height_px;
+    valid_ = true;
+    return;
+  }
   window_ = wl_egl_window_create(surface_, width_px, height_px);
   if (!window_) {
     ELINUX_LOG(ERROR) << "Failed to create the EGL window.";
@@ -75,7 +85,7 @@ bool NativeWindowWayland::Resize(const size_t width_px,
     ELINUX_LOG(ERROR) << "Failed to resize the window.";
     return false;
   }
-  wl_egl_window_resize(window_, width_px, height_px, 0, 0);
+  if (window_) wl_egl_window_resize(window_, width_px, height_px, 0, 0);
 
   width_ = width_px;
   height_ = height_px;

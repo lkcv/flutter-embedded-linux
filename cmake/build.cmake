@@ -88,6 +88,18 @@ else()
     "src/flutter/shell/platform/linux_embedded/window/renderer/window_decorations_wayland.cc")
 endif()
 
+if(USE_VULKAN)
+  if(NOT BACKEND_TYPE STREQUAL "WAYLAND")
+    message(FATAL_ERROR "USE_VULKAN requires the Wayland backend")
+  endif()
+  find_package(Vulkan REQUIRED)
+  add_definitions(-DUSE_VULKAN -DVK_USE_PLATFORM_WAYLAND_KHR)
+  list(APPEND DISPLAY_BACKEND_SRC
+    "src/flutter/shell/platform/linux_embedded/surface/context_vulkan.cc"
+    "src/flutter/shell/platform/linux_embedded/surface/swapchain_vulkan.cc"
+    "src/flutter/shell/platform/linux_embedded/surface/impeller_vulkan_bridge.cc")
+endif()
+
 # Use flutter dirty region management
 if(USE_DIRTY_REGION_MANAGEMENT)
   add_definitions(-DUSE_OPENGL_DIRTY_REGION_MANAGEMENT)
@@ -257,6 +269,10 @@ target_link_libraries(${TARGET}
     ## User libraries
     ${USER_APP_LIBRARIES}
 )
+
+if(USE_VULKAN)
+  target_link_libraries(${TARGET} PRIVATE Vulkan::Vulkan)
+endif()
 
 if(${BACKEND_TYPE} MATCHES "^DRM-(GBM|EGLSTREAM)$")
   target_link_libraries(${TARGET}
