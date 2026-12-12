@@ -49,7 +49,9 @@ void FlutterWindow::OnDestroy() {
 
 void FlutterWindow::Run() {
   if (flutter::DeadlineEventLoopEnabled()) {
-    std::cerr << "Platform event loop: deadline (ppoll)" << std::endl;
+    if (flutter::RendererVerbose()) {
+      std::cerr << "Platform event loop: deadline (ppoll)" << std::endl;
+    }
     auto* engine = flutter_view_controller_->engine();
     auto* view = flutter_view_controller_->view();
     // Retain periodic gamepad polling and lifecycle redraw checks even when
@@ -69,7 +71,9 @@ void FlutterWindow::Run() {
   // Legacy polling path, optionally interruptible by a vsync request.
   int vsync_fd = flutter_view_controller_->engine()->GetVsyncWakeupFd();
   if (vsync_fd >= 0) {
-    std::cerr << "Vsync wakeup: eventfd" << std::endl;
+    if (flutter::RendererVerbose()) {
+      std::cerr << "Vsync wakeup: eventfd" << std::endl;
+    }
   }
   // Main loop.
   auto next_flutter_event_time =

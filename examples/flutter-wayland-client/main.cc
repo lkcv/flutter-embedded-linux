@@ -61,7 +61,11 @@ int main(int argc, char** argv) {
       return false;
     }
     std::cout << "Graphics API: "
-              << (vulkan ? "Vulkan" : "OpenGL ES 3") << std::endl;
+              << (vulkan ? "Vulkan" : "OpenGL ES 3");
+    if (vulkan && !flutter::StartupGpuName().empty()) {
+      std::cout << " (" << flutter::StartupGpuName() << ")";
+    }
+    std::cout << std::endl;
     window.Run();
     window.OnDestroy();
     return true;

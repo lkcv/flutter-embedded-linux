@@ -36,6 +36,12 @@ presentation targets. GLES3 runtime defaults are unchanged.
 
 Set overrides before starting the process; unset them for normal use.
 
+Set `SONY_RENDERER_VERBOSE=1` to report GPU capabilities, renderer
+configuration, swapchain creation and event-loop details without enabling
+frame timing instrumentation. The standalone Vulkan development probe
+remains verbose by default. Errors and automatic fallback warnings are
+always reported.
+
 | Variable | Vulkan default | Other supported values |
 | --- | --- | --- |
 | `SONY_EVENT_LOOP` | `deadline` | `poll` |

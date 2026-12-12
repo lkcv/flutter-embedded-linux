@@ -21,7 +21,9 @@ add_custom_command(OUTPUT "${XDG_HEADER}" "${XDG_CODE}"
 set(SURFACE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../src/flutter/shell/platform/linux_embedded/surface")
 add_library(elinux_vulkan_context STATIC "${SURFACE_DIR}/context_vulkan.cc" "${SURFACE_DIR}/swapchain_vulkan.cc")
 target_compile_features(elinux_vulkan_context PUBLIC cxx_std_17)
-target_compile_definitions(elinux_vulkan_context PUBLIC VK_USE_PLATFORM_WAYLAND_KHR)
+target_compile_definitions(elinux_vulkan_context PUBLIC
+  VK_USE_PLATFORM_WAYLAND_KHR
+  SONY_VULKAN_PROBE)
 target_include_directories(elinux_vulkan_context PUBLIC "${SURFACE_DIR}")
 target_link_libraries(elinux_vulkan_context PUBLIC Vulkan::Vulkan PkgConfig::WAYLAND Threads::Threads)
 

@@ -1708,6 +1708,7 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
       MarkVulkanStartupFailure();
       return false;
     }
+    SetStartupGpuName(vulkan_context_->properties().deviceName);
   }
 #endif
   return true;

@@ -1,4 +1,5 @@
 #include "swapchain_vulkan.h"
+#include "../runtime_options.h"
 #include "../vulkan_trace.h"
 
 #include <array>
@@ -214,8 +215,10 @@ bool SwapchainVulkan::Initialize(uint32_t width, uint32_t height,
 #endif
 #if defined(VK_KHR_present_id2) && defined(VK_KHR_present_wait2)
   if (context_.present_wait2()) {
-    std::cout << "Vulkan present budget surface: "
-              << (wait_for_present_ ? "2 (soft limit)" : "unavailable (ordinary presentation)") << '\n';
+    if (RendererVerbose()) {
+      std::cout << "Vulkan present budget surface: "
+                << (wait_for_present_ ? "2 (soft limit)" : "unavailable (ordinary presentation)") << '\n';
+    }
     vulkan_trace::Record("present_budget_caps", 0, wait_for_present_ ? 2 : 0,
                          extent_.width, extent_.height);
   }
@@ -226,9 +229,11 @@ bool SwapchainVulkan::Initialize(uint32_t width, uint32_t height,
   if (vkGetSwapchainImagesKHR(context_.device(), swapchain_, &count, images_.data()) != VK_SUCCESS)
     return false;
   images_.resize(count);
-  std::cout << "Swapchain: " << extent_.width << 'x' << extent_.height << ", "
-            << images_.size() << " images, format " << format_ << ", "
-            << present_mode_name << '\n';
+  if (RendererVerbose()) {
+    std::cout << "Swapchain: " << extent_.width << 'x' << extent_.height << ", "
+              << images_.size() << " images, format " << format_ << ", "
+              << present_mode_name << '\n';
+  }
   return true;
 }
 

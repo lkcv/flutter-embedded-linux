@@ -1,4 +1,5 @@
 #include "impeller_vulkan_bridge.h"
+#include "../runtime_options.h"
 #include "../vulkan_trace.h"
 
 #include <algorithm>
@@ -273,10 +274,12 @@ bool ImpellerVulkanBridge::Initialize(uint32_t width, uint32_t height) {
   fixed_present_timeout_ = timeout && std::strcmp(timeout, "fixed") == 0;
 #if defined(VK_KHR_present_id2) && defined(VK_KHR_present_wait2)
   if (context_.present_wait2()) {
-    std::cout << "Vulkan present timeout: "
-              << (fixed_present_timeout_ ? "fixed 8 ms (control)"
-                                         : "refresh-relative (96% of refresh interval)")
-              << '\n';
+    if (RendererVerbose()) {
+      std::cout << "Vulkan present timeout: "
+                << (fixed_present_timeout_ ? "fixed 8 ms (control)"
+                                           : "refresh-relative (96% of refresh interval)")
+                << '\n';
+    }
   }
 #endif
   instance_extensions_ = context_.instance_extensions();
@@ -287,10 +290,12 @@ bool ImpellerVulkanBridge::Initialize(uint32_t width, uint32_t height) {
       !(reclaim && std::strcmp(reclaim, "0") == 0);
   const char* reuse = std::getenv("SONY_VULKAN_PRESENT_FENCE_REUSE");
   reuse_present_fences_ = !(reuse && std::strcmp(reuse, "0") == 0);
-  std::cerr << "Vulkan swapchain reclamation: "
-            << (reclaim_retired_ ? "enabled" : "deferred until shutdown")
-            << "; present fence reuse: "
-            << (reuse_present_fences_ ? "enabled" : "disabled") << '\n';
+  if (RendererVerbose()) {
+    std::cerr << "Vulkan swapchain reclamation: "
+              << (reclaim_retired_ ? "enabled" : "deferred until shutdown")
+              << "; present fence reuse: "
+              << (reuse_present_fences_ ? "enabled" : "disabled") << '\n';
+  }
   VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   pool.queueFamilyIndex = context_.queue_family();
@@ -313,9 +318,11 @@ bool ImpellerVulkanBridge::Initialize(uint32_t width, uint32_t height) {
     std::cerr << "Unknown SONY_VULKAN_ACQUIRE mode: " << mode << '\n';
     return false;
   }
-  std::cout << "Vulkan acquisition: "
-            << (semaphore_acquire_ ? "semaphore (queue wait)" : "fence (CPU wait)")
-            << '\n';
+  if (RendererVerbose()) {
+    std::cout << "Vulkan acquisition: "
+              << (semaphore_acquire_ ? "semaphore (queue wait)" : "fence (CPU wait)")
+              << '\n';
+  }
   // Diagnostic only: reuse the semaphore-acquisition batch, rather than
   // adding an extra submission or wait to the frame. The CPU-fence fallback
   // will be explicitly marked as unsampled.

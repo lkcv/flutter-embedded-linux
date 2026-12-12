@@ -7,8 +7,23 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace flutter {
+
+// Configuration logging is independent of frame timing instrumentation.
+inline bool RendererVerbose() {
+  static const bool enabled = [] {
+    if (const char* value = std::getenv("SONY_RENDERER_VERBOSE"))
+      return std::strcmp(value, "1") == 0;
+#ifdef SONY_VULKAN_PROBE
+    return true;
+#else
+    return false;
+#endif
+  }();
+  return enabled;
+}
 
 inline constexpr bool VulkanRendererCompiled() {
 #ifdef USE_VULKAN
@@ -21,6 +36,7 @@ inline constexpr bool VulkanRendererCompiled() {
 struct RendererStartupState {
   bool vulkan = VulkanRendererCompiled();
   bool failed = false;
+  std::string gpu_name;
 };
 
 inline RendererStartupState& RendererState() {
@@ -31,7 +47,7 @@ inline RendererStartupState& RendererState() {
 // Only the startup thread writes this state, before creating an engine or
 // after completely destroying a failed startup attempt.
 inline void SelectStartupRenderer(bool vulkan) {
-  RendererState() = {vulkan && VulkanRendererCompiled(), false};
+  RendererState() = {vulkan && VulkanRendererCompiled(), false, {}};
 }
 
 inline bool VulkanRendererSelected() {
@@ -40,6 +56,14 @@ inline bool VulkanRendererSelected() {
 
 inline void MarkVulkanStartupFailure() {
   if (VulkanRendererSelected()) RendererState().failed = true;
+}
+
+inline void SetStartupGpuName(const char* name) {
+  RendererState().gpu_name = name;
+}
+
+inline const std::string& StartupGpuName() {
+  return RendererState().gpu_name;
 }
 
 inline bool VulkanStartupFailed() {

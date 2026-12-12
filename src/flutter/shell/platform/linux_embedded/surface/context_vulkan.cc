@@ -1,4 +1,5 @@
 #include "context_vulkan.h"
+#include "../runtime_options.h"
 
 #include <algorithm>
 #include <cstring>
@@ -190,10 +191,12 @@ bool ContextVulkan::Initialize(wl_display* display, wl_surface* surface,
   for (auto candidate : devices) {
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(candidate, &props);
-    std::cout << "GPU: " << props.deviceName << " (Vulkan "
-              << VK_VERSION_MAJOR(props.apiVersion) << '.'
-              << VK_VERSION_MINOR(props.apiVersion) << '.'
-              << VK_VERSION_PATCH(props.apiVersion) << ")\n";
+    if (RendererVerbose()) {
+      std::cout << "GPU: " << props.deviceName << " (Vulkan "
+                << VK_VERSION_MAJOR(props.apiVersion) << '.'
+                << VK_VERSION_MINOR(props.apiVersion) << '.'
+                << VK_VERSION_PATCH(props.apiVersion) << ")\n";
+    }
     if (props.apiVersion < VK_API_VERSION_1_3 ||
         props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ||
         (!gpu_filter.empty() && std::string(props.deviceName).find(gpu_filter) == std::string::npos)) continue;
@@ -399,11 +402,13 @@ bool ContextVulkan::Initialize(wl_display* display, wl_surface* surface,
     device_extensions_.push_back(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
   }
   if (request_budget) {
-    std::cout << "Vulkan present budget device: "
-              << (present_wait2_.presentWait2 ? "enabled" : "unavailable (ordinary FIFO)") << '\n';
+    if (RendererVerbose()) {
+      std::cout << "Vulkan present budget device: "
+                << (present_wait2_.presentWait2 ? "enabled" : "unavailable (ordinary FIFO)") << '\n';
+    }
   }
 #else
-  if (request_budget)
+  if (request_budget && RendererVerbose())
     std::cout << "Vulkan present budget: headers unavailable\n";
 #endif
   const float priority = 1.0f;
@@ -419,16 +424,20 @@ bool ContextVulkan::Initialize(wl_display* display, wl_surface* surface,
   device_info.ppEnabledExtensionNames = device_extensions_.data();
   if (!Check(vkCreateDevice(physical_device_, &device_info, nullptr, &device_), "Create logical device")) return false;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
-  std::cout << "Selected GPU: " << properties_.deviceName << '\n'
-            << "Graphics/compute/present family: " << queue_family_ << '\n'
-            << "Timeline semaphores: " << features12_.timelineSemaphore << '\n'
-            << "Synchronization2: " << features13_.synchronization2 << '\n'
-            << "16-bit uniform/storage: " << features11_.uniformAndStorageBuffer16BitAccess << '\n'
-            << "Sampler anisotropy: " << f.samplerAnisotropy << '\n';
+  if (RendererVerbose()) {
+    std::cout << "Selected GPU: " << properties_.deviceName << '\n'
+              << "Graphics/compute/present family: " << queue_family_ << '\n'
+              << "Timeline semaphores: " << features12_.timelineSemaphore << '\n'
+              << "Synchronization2: " << features13_.synchronization2 << '\n'
+              << "16-bit uniform/storage: " << features11_.uniformAndStorageBuffer16BitAccess << '\n'
+              << "Sampler anisotropy: " << f.samplerAnisotropy << '\n';
+  }
   if (request_present_fences) {
-    std::cout << "Vulkan present fences: "
-              << (present_fences() ? maintenance_extension : "unavailable (legacy retirement)")
-              << '\n';
+    if (RendererVerbose()) {
+      std::cout << "Vulkan present fences: "
+                << (present_fences() ? maintenance_extension : "unavailable (legacy retirement)")
+                << '\n';
+    }
   }
   return queue_ != VK_NULL_HANDLE;
 }
